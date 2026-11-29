@@ -186,7 +186,6 @@ def send_dm(
     # Broadcast to WebSocket subscribers so DM messages appear in real-time
     try:
         from gateway.websocket import manager
-        import asyncio
         dm_data = {
             "type": "dm",
             "id": msg.id,
@@ -199,7 +198,7 @@ def send_dm(
             "updated_at": msg.updated_at.isoformat(),
         }
         for pid in participant_ids:
-            asyncio.ensure_future(manager.send_to_user(pid, dm_data))
+            manager.schedule(manager.send_to_user(pid, dm_data))
     except Exception:
         pass  # WebSocket broadcast is best-effort
 

@@ -130,7 +130,6 @@ def post_bot_message(req: BotMessageRequest, current_user: User = Depends(get_cu
     # Broadcast to WebSocket subscribers so bot messages appear in real-time
     try:
         from gateway.websocket import manager
-        import asyncio
         msg_data = {
             "type": "message",
             "id": msg.id,
@@ -148,8 +147,8 @@ def post_bot_message(req: BotMessageRequest, current_user: User = Depends(get_cu
             "attachments": [],
             "reactions": [],
         }
-        # Schedule broadcast (fire and forget)
-        asyncio.ensure_future(manager.broadcast_to_channel(req.channel_id, msg_data))
+        # Schedule broadcast (fire and forget) on the captured WebSocket loop
+        manager.schedule(manager.broadcast_to_channel(req.channel_id, msg_data))
     except Exception:
         pass  # WebSocket broadcast is best-effort
 

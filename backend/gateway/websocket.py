@@ -20,9 +20,26 @@ class ConnectionManager:
         self.channel_subscribers: Dict[int, Set[int]] = {}
         # user_id -> set of channel_ids
         self.user_channels: Dict[int, Set[int]] = {}
+        # The ASGI event loop, captured on first connect. Sync REST endpoints use it
+        # to schedule broadcasts; without this, asyncio.ensure_future() silently
+        # drops the coroutine when there is no running loop in that thread.
+        self._loop = None
+
+    def schedule(self, coro):
+        """Schedule a broadcast coroutine from a sync endpoint.
+
+        No-op when no WebSocket loop exists yet (nobody is connected to receive it).
+        """
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            coro.close()
+            return False
+        loop.call_soon_threadsafe(lambda: loop.create_task(coro))
+        return True
 
     async def connect(self, websocket: WebSocket, user_id: int):
         await websocket.accept()
+        self._loop = asyncio.get_running_loop()
         if user_id not in self.active_connections:
             self.active_connections[user_id] = set()
         self.active_connections[user_id].add(websocket)
