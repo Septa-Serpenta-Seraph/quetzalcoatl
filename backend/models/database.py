@@ -202,6 +202,27 @@ conversation_participants = Table(
 )
 
 
+class Invite(Base):
+    """Revocable, expiring invite. A server can hold several active at once.
+
+    Legacy servers keep their permanent ``Server.invite_code`` until an owner
+    creates a managed invite; both are accepted on join for compatibility.
+    """
+    __tablename__ = "invites"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    server_id: Mapped[int] = mapped_column(Integer, ForeignKey("servers.id"), nullable=False)
+    code: Mapped[str] = mapped_column(String(32), unique=True, nullable=False)
+    created_by: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=func.now())
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    max_uses: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    uses: Mapped[int] = mapped_column(Integer, default=0)
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    server: Mapped["Server"] = relationship("Server")
+
+
 class DMAttachment(Base):
     __tablename__ = "dm_attachments"
 

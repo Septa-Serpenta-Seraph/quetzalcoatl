@@ -187,10 +187,10 @@ graph LR
 - [x] Web client (browser-based, mobile-responsive)
 - [x] REST API
 - [x] WebSocket real-time gateway
-- [ ] Direct messages (1:1 and group DMs) — models exist (DirectMessage, Conversation, DMAttachment), API routes coming
+- [x] Direct messages (1:1 and group DMs) — API + real-time WS delivery
 - [x] File attachments (images, documents, uploads)
 - [ ] Hermes integration (AI participant) — planned as native channel member
-- [ ] Invite expiry + revocation (invite rot is the first moderation problem)
+- [x] Invite expiry + revocation (managed invites: expiry, max uses, revoke; legacy codes still work)
 - [x] Sync-after-gap (message reconciliation on WebSocket reconnect — "what did I miss while the socket was dead")
 
 #### Tier 2: Important (v1.0)
@@ -235,6 +235,13 @@ graph LR
 - [ ] Server discovery
 - [ ] Orbs/Quests
 - [ ] Profile frames/effects
+
+### Invites
+Owners can create managed invites with optional expiry and use limits:
+- `POST /api/servers/{id}/invites` body `{"expires_in_hours": 24, "max_uses": 5}`
+- `GET /api/servers/{id}/invites` — list invites
+- `DELETE /api/servers/invites/{code}` — revoke one (join then returns 410)
+- Legacy `Server.invite_code` values keep working for existing servers.
 
 ## Quick Start
 

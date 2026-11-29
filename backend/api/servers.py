@@ -6,8 +6,9 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
 from typing import Optional, List
+from datetime import datetime, timedelta, timezone
 
-from models import get_db, User, Server, Channel, Role, server_members
+from models import get_db, User, Server, Channel, Role, Invite, server_members
 from auth import get_current_user
 
 router = APIRouter(prefix="/api/servers", tags=["servers"])
@@ -178,11 +179,113 @@ def create_channel(server_id: int, req: CreateChannelRequest, current_user: User
     )
 
 
+class CreateInviteRequest(BaseModel):
+    expires_in_hours: Optional[int] = Field(None, ge=1, le=8760)  # up to a year
+    max_uses: Optional[int] = Field(None, ge=1, le=10000)
+
+
+class InviteResponse(BaseModel):
+    code: str
+    server_id: int
+    created_by: int
+    created_at: str
+    expires_at: Optional[str]
+    max_uses: Optional[int]
+    uses: int
+    revoked: bool
+
+
+def _invite_to_response(inv: Invite) -> InviteResponse:
+    return InviteResponse(
+        code=inv.code,
+        server_id=inv.server_id,
+        created_by=inv.created_by,
+        created_at=inv.created_at.isoformat(),
+        expires_at=inv.expires_at.isoformat() if inv.expires_at else None,
+        max_uses=inv.max_uses,
+        uses=inv.uses,
+        revoked=inv.revoked,
+    )
+
+
+def _invite_usable(inv: Invite) -> bool:
+    if inv.revoked:
+        return False
+    if inv.expires_at and inv.expires_at < datetime.now(timezone.utc).replace(tzinfo=None):
+        return False
+    if inv.max_uses is not None and inv.uses >= inv.max_uses:
+        return False
+    return True
+
+
+@router.post("/{server_id}/invites", response_model=InviteResponse, status_code=status.HTTP_201_CREATED)
+def create_invite(server_id: int, req: CreateInviteRequest, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    server = db.query(Server).filter(Server.id == server_id).first()
+    if not server:
+        raise HTTPException(status_code=404, detail="Server not found")
+    if server.owner_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Only the server owner can create invites")
+    expires = None
+    if req.expires_in_hours:
+        expires = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=req.expires_in_hours)
+    inv = Invite(
+        server_id=server_id,
+        code=secrets.token_urlsafe(12),
+        created_by=current_user.id,
+        expires_at=expires,
+        max_uses=req.max_uses,
+    )
+    db.add(inv)
+    db.commit()
+    db.refresh(inv)
+    return _invite_to_response(inv)
+
+
+@router.get("/{server_id}/invites", response_model=List[InviteResponse])
+def list_invites(server_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    server = db.query(Server).filter(Server.id == server_id).first()
+    if not server:
+        raise HTTPException(status_code=404, detail="Server not found")
+    if server.owner_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Only the server owner can list invites")
+    return [_invite_to_response(i) for i in db.query(Invite).filter(Invite.server_id == server_id).all()]
+
+
+@router.delete("/invites/{code}", status_code=status.HTTP_204_NO_CONTENT)
+def revoke_invite(code: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    inv = db.query(Invite).filter(Invite.code == code).first()
+    if not inv:
+        raise HTTPException(status_code=404, detail="Invite not found")
+    server = db.query(Server).filter(Server.id == inv.server_id).first()
+    if server.owner_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Only the server owner can revoke invites")
+    inv.revoked = True
+    db.commit()
+
+
 @router.post("/join/{invite_code}", response_model=ServerResponse)
 def join_server(invite_code: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    server = db.query(Server).filter(Server.invite_code == invite_code).first()
-    if not server:
-        raise HTTPException(status_code=404, detail="Invalid invite code")
+    # Managed invite takes precedence; fall back to legacy permanent code.
+    inv = db.query(Invite).filter(Invite.code == invite_code).first()
+    if inv:
+        if not _invite_usable(inv):
+            raise HTTPException(status_code=410, detail="Invite expired, revoked, or fully used")
+        server = db.query(Server).filter(Server.id == inv.server_id).first()
+        if not server:
+            raise HTTPException(status_code=404, detail="Invalid invite code")
+        # Only count a use for a genuinely new member.
+        already = (
+            server.owner_id == current_user.id
+            or db.query(server_members)
+            .filter(server_members.c.user_id == current_user.id, server_members.c.server_id == server.id)
+            .first() is not None
+        )
+        if not already:
+            inv.uses += 1
+    else:
+        server = db.query(Server).filter(Server.invite_code == invite_code).first()
+        if not server:
+            raise HTTPException(status_code=404, detail="Invalid invite code")
     if current_user in server.members or server.owner_id == current_user.id:
         return _server_to_response(server)
     server.members.append(current_user)
